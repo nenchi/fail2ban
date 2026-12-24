@@ -1,0 +1,14 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "dependencyDashboard": false,
+  "platformAutomerge": false,
+  "packageRules": [
+    {
+      "description": "Base image and Actions minor/patch/digest: merged once the build + smoke test is green; the merge releases a patch",
+      "matchManagers": ["dockerfile", "github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "automerge": true
+    }
+  ]
+}
