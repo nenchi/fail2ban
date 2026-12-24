@@ -22,12 +22,12 @@ split() { sed 's/^\(.*\)-\([^-]*-r[0-9]*\)$/\1 \2/' "$1" | sort -k1,1; }   # "na
     CHANGES=$(join -a2 -e '(new)' -o 0,1.2,2.2 <(split packages.txt) <(split packages.new) \
       | awk '$2 != $3 {print "- " $1 " " $2 " → " $3}')
     echo; echo "## Updated packages"
-    echo "${CHANGES:-None: release for a Dockerfile change}"
+    echo "${CHANGES:-None}"
   fi
 } > release-notes.md
 mv packages.new packages.txt
 git add VERSION packages.txt
-git commit -q -m "release: v$V"
+git diff --cached --quiet || git commit -q -m "release: v$V"   # VERSION set by hand + same packages: tag as is
 git tag "v$V"
 echo "Releasing v$V"; cat release-notes.md
 echo "version=$V" >> "${GITHUB_OUTPUT:-/dev/null}"
