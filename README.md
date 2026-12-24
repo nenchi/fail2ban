@@ -6,6 +6,18 @@ a new fail2ban release, so Alpine security fixes would otherwise wait for months
 
 Image: `ghcr.io/nenchi/fail2ban:X.Y.Z` (+ `latest`). Usage and configuration: as upstream.
 
+## Host requirements
+
+Built and tested for an Ubuntu 26.04 Docker host (OpenSSH 10, rsyslog ISO timestamps in `/var/log/auth.log`).
+
+- `network_mode: host` + `cap_add: [NET_ADMIN, NET_RAW]`: bans are firewall rules on the host itself
+- iptables backend `nf_tables`, same as the host (tested): a legacy-backend image would write bans to a table
+  the host never evaluates
+- kernel modules `ip_set` and `ip_set_hash_net` loaded on the host (`/etc/modules-load.d/`): the container can't
+  load them, and without them the abuseipdb ipset fails (`set type not supported`)
+- auth.log mounted as a directory (`/var/log:/host-log:ro`), not as a single file: logrotate's new file would
+  stay invisible behind a file mount
+
 ## Tests (`tests/smoke.sh`, a failure blocks the release)
 
 What the NAS setup (traefik repo: `start-with-ignore.sh`, `f2b-api.py`, sshd jail) relies on:
