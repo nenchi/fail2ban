@@ -34,7 +34,9 @@ What the NAS setup (traefik repo: `start-with-ignore.sh`, `f2b-api.py`, sshd jai
 - changed (Alpine fixes, or a Renovate bump of the base image merged) → release `YYYY.M.N` (Home Assistant style:
   N counts the month's releases from 0, e.g. `2026.12.0`, `2026.12.1`, `2027.1.0`):
   commit `VERSION` + `packages.txt`, tag, GitHub Release listing the updated packages, push the tested image
-- unchanged → nothing
+- first run in a new month → `YYYY.M.0` even without changes (Sunday runs, so by the first Sunday of the month):
+  the tag always shows the month the image was last rebuilt and tested
+- unchanged, same month → nothing
 
 Pull requests only build and test. A version set by hand in `VERSION` is released as is by the next run.
 Before 2026.12.0 versions were semver (0.1.0, 0.1.1).
