@@ -1,17 +1,69 @@
-#!/bin/sh
-# Starts the image and waits for the fail2ban server to answer: proves the entrypoint and the
-# upgraded packages (python, sqlite, iptables) still work together.
+#!/bin/bash
+# Release gate for the image: what the NAS jail relies on (traefik repo, start-with-ignore.sh):
+#   1. server starts and answers            (healthcheck: fail2ban-client ping)
+#   2. stock sshd filter matches the auth.log lines of Ubuntu 26.04 / OpenSSH 10 (sshd-session)
+#   3. end to end: failed logins in a log → jail bans → iptables rule (iptables-multiport, as on the NAS)
+#   4. ipset works (abuseipdb blocklist) and curl exists (blocklist download, homebot + cloudflare actions)
 set -u
 IMG=$1
-docker run -d --name f2b-smoke --cap-add NET_ADMIN --cap-add NET_RAW "$IMG" >/dev/null || exit 1
-for _ in $(seq 1 30); do
-  if docker exec f2b-smoke fail2ban-client ping 2>/dev/null | grep -q pong; then
-    echo "OK: fail2ban-client ping → pong"
-    docker exec f2b-smoke fail2ban-client version
-    docker rm -f f2b-smoke >/dev/null
-    exit 0
-  fi
-  sleep 2
+T=$(mktemp -d); C=f2b-smoke
+fail() { echo "FAIL: $*"; docker logs "$C" 2>&1 | tail -30; docker rm -f "$C" >/dev/null 2>&1; exit 1; }
+
+# -- 2. filter: one line per format, each must match (documentation IPs) -------------------------
+ts=$(date -u +%Y-%m-%dT%H:%M:%S.000000+00:00)
+cat > "$T/formats.log" <<L
+$ts nas sshd-session[1001]: Failed password for root from 203.0.113.10 port 50001 ssh2
+$ts nas sshd-session[1002]: Failed password for invalid user admin from 203.0.113.11 port 50002 ssh2
+$ts nas sshd-session[1003]: Invalid user oracle from 203.0.113.12 port 50003
+$ts nas sshd[1004]: Failed password for root from 203.0.113.13 port 50004 ssh2
+L
+n=0
+while IFS= read -r line; do
+  n=$((n+1))
+  out=$(docker run --rm --entrypoint fail2ban-regex "$IMG" "$line" sshd 2>&1)
+  echo "$out" | grep -qE 'Lines: 1 lines, 0 ignored, 1 matched' \
+    && echo "OK: filter sshd matches format $n" \
+    || { echo "$out" | tail -15; fail "filter sshd does not match: $line"; }
+done < "$T/formats.log"
+
+# -- 1 + 3. server with the NAS jail settings, fed failed logins ---------------------------------
+cat > "$T/jail.local" <<J
+[DEFAULT]
+bantime  = 10m
+findtime = 10m
+maxretry = 5
+[sshd]
+enabled = true
+filter = sshd
+logpath = /testlog/auth.log
+action = iptables-multiport[name=sshd, port=ssh, protocol=tcp]
+J
+: > "$T/auth.log"; chmod 666 "$T/auth.log"
+docker run -d --name "$C" --cap-add NET_ADMIN --cap-add NET_RAW \
+  --tmpfs /var/lib/fail2ban --tmpfs /var/run/fail2ban \
+  -v "$T/jail.local:/etc/fail2ban/jail.local:ro" -v "$T:/testlog" \
+  --entrypoint fail2ban-server "$IMG" -xf start >/dev/null || fail "container did not start"
+for _ in $(seq 1 30); do docker exec "$C" fail2ban-client ping 2>/dev/null | grep -q pong && break; sleep 1; done
+docker exec "$C" fail2ban-client ping 2>/dev/null | grep -q pong || fail "no pong after 30s"
+echo "OK: fail2ban-client ping → pong ($(docker exec "$C" fail2ban-client version))"
+
+for i in 1 2 3 4 5 6; do
+  echo "$(date -u +%Y-%m-%dT%H:%M:%S.000000+00:00) nas sshd-session[20$i]: Failed password for root from 198.51.100.7 port 4000$i ssh2" >> "$T/auth.log"
 done
-echo "FAIL: no pong after 60s"; docker logs f2b-smoke; docker rm -f f2b-smoke >/dev/null
-exit 1
+for _ in $(seq 1 20); do
+  docker exec "$C" fail2ban-client status sshd 2>/dev/null | grep -q 198.51.100.7 && break; sleep 1
+done
+docker exec "$C" fail2ban-client status sshd | grep -q 198.51.100.7 || { docker exec "$C" fail2ban-client status sshd; fail "198.51.100.7 not banned"; }
+echo "OK: 6 failed logins → 198.51.100.7 banned"
+docker exec "$C" iptables -S 2>&1 | grep -q '198.51.100.7' || { docker exec "$C" iptables -S; fail "no iptables rule for the ban"; }
+echo "OK: iptables rule in place"
+
+# -- 4. ipset + curl ------------------------------------------------------------------------------
+docker exec "$C" sh -c 'ipset create smoke hash:net -exist && ipset add smoke 192.0.2.0/24 && ipset test smoke 192.0.2.1' >/dev/null 2>&1 \
+  || fail "ipset does not work"
+echo "OK: ipset"
+docker exec "$C" curl --version >/dev/null || fail "curl missing"
+echo "OK: curl"
+
+docker rm -f "$C" >/dev/null; rm -rf "$T"
+echo "All smoke tests passed"

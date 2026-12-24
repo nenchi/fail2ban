@@ -29,7 +29,7 @@ jobs:
         run: docker build --pull --no-cache -t fail2ban:test .
 
       - name: Smoke test
-        run: sh tests/smoke.sh fail2ban:test
+        run: bash tests/smoke.sh fail2ban:test
 
       - name: Package list
         run: docker run --rm --entrypoint apk fail2ban:test info -v | sort > packages.new
