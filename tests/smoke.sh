@@ -74,7 +74,10 @@ docker exec "$C" sh -c 'set -e
   iptables -I INPUT 1 -m set --match-set abuseipdb src -j DROP
   iptables -C INPUT -m set --match-set abuseipdb src -j DROP' >/dev/null 2>&1 || fail "ipset / iptables match-set"
 echo "OK: ipset create/flush/add/del/swap/destroy + iptables --match-set"
-echo "   $(docker exec "$C" iptables -V)"
+# the NAS host (Ubuntu 26.04, Docker) uses the nf_tables backend: a legacy iptables would put the
+# bans in a table the host never looks at
+docker exec "$C" iptables -V | grep -q '(nf_tables)' || fail "iptables backend is not nf_tables: $(docker exec "$C" iptables -V)"
+echo "OK: $(docker exec "$C" iptables -V)"
 
 # -- 5. what f2b-api.py parses -------------------------------------------------------------------
 st=$(docker exec "$C" fail2ban-client status)
