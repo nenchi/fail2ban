@@ -52,18 +52,32 @@ jobs:
           gh release create "v$V" --title "v$V" --notes-file release-notes.md
 
       - name: Log in to GHCR
-        if: steps.release.outputs.version != ''
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # a new release, or the current one if its image never reached ghcr (an earlier push failed)
+      - name: Version to publish
+        id: pub
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          NEW: ${{ steps.release.outputs.version }}
+        run: |
+          V=${NEW:-$(cat VERSION)}
+          if [ -n "$NEW" ] || ! docker manifest inspect "$IMAGE:$V" >/dev/null 2>&1; then
+            echo "version=$V" >> "$GITHUB_OUTPUT"; echo "Publishing $V"
+          else
+            echo "$IMAGE:$V already published"
+          fi
+
       # the image that passed the smoke test is what gets published, not a rebuild
       - name: Publish
-        if: steps.release.outputs.version != ''
+        if: steps.pub.outputs.version != ''
         env:
-          V: ${{ steps.release.outputs.version }}
+          V: ${{ steps.pub.outputs.version }}
         run: |
           for t in "$V" latest; do
             docker tag fail2ban:test "$IMAGE:$t"
