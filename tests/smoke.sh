@@ -3,7 +3,9 @@
 #   1. server starts and answers            (healthcheck: fail2ban-client ping)
 #   2. stock sshd filter matches the auth.log lines of Ubuntu 26.04 / OpenSSH 10 (sshd-session)
 #   3. end to end: failed logins in a log → jail bans → iptables rule (iptables-multiport, as on the NAS)
-#   4. ipset works (abuseipdb blocklist) and curl exists (blocklist download, homebot + cloudflare actions)
+#   4. ipset works as start-with-ignore.sh uses it (abuseipdb: create/add/swap/destroy)
+#   5. fail2ban-client output that f2b-api.py parses (homebot unban/whitelist): status, banned, ignoreip, unban
+#   6. tools the start script and actions call: curl, python3 stdlib modules of f2b-api.py, busybox date/grep
 set -u
 IMG=$1
 T=$(mktemp -d); C=f2b-smoke
@@ -42,7 +44,7 @@ J
 docker run -d --name "$C" --cap-add NET_ADMIN --cap-add NET_RAW \
   --tmpfs /var/lib/fail2ban --tmpfs /var/run/fail2ban \
   -v "$T/jail.local:/etc/fail2ban/jail.local:ro" -v "$T:/testlog" \
-  --entrypoint fail2ban-server "$IMG" -xf start >/dev/null || fail "container did not start"
+  --entrypoint fail2ban-server "$IMG" -f -x --logtarget STDOUT --loglevel INFO start >/dev/null || fail "container did not start"
 for _ in $(seq 1 30); do docker exec "$C" fail2ban-client ping 2>/dev/null | grep -q pong && break; sleep 1; done
 docker exec "$C" fail2ban-client ping 2>/dev/null | grep -q pong || fail "no pong after 30s"
 echo "OK: fail2ban-client ping → pong ($(docker exec "$C" fail2ban-client version))"
@@ -58,12 +60,44 @@ echo "OK: 6 failed logins → 198.51.100.7 banned"
 docker exec "$C" iptables -S 2>&1 | grep -q '198.51.100.7' || { docker exec "$C" iptables -S; fail "no iptables rule for the ban"; }
 echo "OK: iptables rule in place"
 
-# -- 4. ipset + curl ------------------------------------------------------------------------------
-docker exec "$C" sh -c 'ipset create smoke hash:net -exist && ipset add smoke 192.0.2.0/24 && ipset test smoke 192.0.2.1' >/dev/null 2>&1 \
-  || fail "ipset does not work"
-echo "OK: ipset"
+# -- 4. ipset, the way start-with-ignore.sh loads the abuseipdb list --------------------------------
+docker exec "$C" sh -c 'set -e
+  ipset create abuseipdb hash:net maxelem 200000 -exist
+  ipset create abuseipdb-new hash:net maxelem 200000 -exist
+  ipset flush abuseipdb-new
+  ipset add abuseipdb-new 192.0.2.0/24 -exist
+  ipset del abuseipdb-new 192.0.2.0/24
+  ipset add abuseipdb-new 203.0.113.0/24 -exist
+  ipset swap abuseipdb-new abuseipdb
+  ipset destroy abuseipdb-new
+  ipset test abuseipdb 203.0.113.9
+  iptables -I INPUT 1 -m set --match-set abuseipdb src -j DROP
+  iptables -C INPUT -m set --match-set abuseipdb src -j DROP' >/dev/null 2>&1 || fail "ipset / iptables match-set"
+echo "OK: ipset create/flush/add/del/swap/destroy + iptables --match-set"
+echo "   $(docker exec "$C" iptables -V)"
+
+# -- 5. what f2b-api.py parses -------------------------------------------------------------------
+st=$(docker exec "$C" fail2ban-client status)
+echo "$st" | grep -qE 'Jail list:.*\bsshd\b' || { echo "$st"; fail "status: no 'Jail list: … sshd'"; }
+docker exec "$C" fail2ban-client banned | docker exec -i "$C" python3 -c '
+import ast, sys
+b = {j: ips for d in ast.literal_eval(sys.stdin.read()) for j, ips in d.items()}
+assert "198.51.100.7" in b["sshd"], b' || fail "banned: not a Python literal with sshd → [198.51.100.7]"
+docker exec "$C" fail2ban-client set sshd addignoreip 192.0.2.50 >/dev/null || fail "addignoreip"
+docker exec "$C" fail2ban-client get sshd ignoreip | grep -qE '^[|`]- 192\.0\.2\.50$' \
+  || { docker exec "$C" fail2ban-client get sshd ignoreip; fail "get ignoreip: no '|- 192.0.2.50' line"; }
+docker exec "$C" fail2ban-client set sshd delignoreip 192.0.2.50 >/dev/null || fail "delignoreip"
+[ "$(docker exec "$C" fail2ban-client unban 198.51.100.7)" = 1 ] || fail "unban did not answer 1"
+docker exec "$C" fail2ban-client reload >/dev/null || fail "reload"
+echo "OK: status / banned / addignoreip / get ignoreip / delignoreip / unban / reload as f2b-api.py expects"
+
+# -- 6. tools --------------------------------------------------------------------------------------
 docker exec "$C" curl --version >/dev/null || fail "curl missing"
-echo "OK: curl"
+docker exec "$C" python3 -c 'import ast, hmac, ipaddress, json, re, subprocess, threading, urllib.request, http.server' \
+  || fail "python3 stdlib modules of f2b-api.py"
+docker exec "$C" sh -c 'date +%u | grep -qE "^[1-7]$" && echo "1.2.3.4/24 x" | grep -Eo "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(/[0-9]+)?" | grep -q 1.2.3.4/24' \
+  || fail "busybox date/grep as the start script uses them"
+echo "OK: curl, python3 modules, date/grep"
 
 docker rm -f "$C" >/dev/null; rm -rf "$T"
 echo "All smoke tests passed"
