@@ -1,7 +1,7 @@
 #!/bin/bash
 # Decides whether the tested image is a new release. Input: packages.new (`apk info -v`, sorted).
 # - tag v$(VERSION) missing                       → release VERSION as is (first release, or set by hand)
-# - packages or Dockerfile changed since that tag → bump patch, release
+# - packages or Dockerfile changed since that tag → next YYYY.M.N (N counts the month's releases from 0), release
 # - else                                          → nothing (no version= output)
 # Release = commit VERSION + packages.txt, tag, release-notes.md for the GitHub Release.
 set -euo pipefail
@@ -10,7 +10,8 @@ if git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
   if cmp -s packages.new packages.txt && git diff --quiet "v$V" HEAD -- Dockerfile; then
     echo "No change since v$V: nothing to release"; rm -f packages.new; exit 0
   fi
-  V=$(awk -F. '{print $1"."$2"."$3+1}' VERSION)
+  MONTH=$(date -u +%Y.%-m)                       # Home Assistant style: 2026.12.0, 2026.12.1, 2027.1.0
+  if [ "${V%.*}" = "$MONTH" ]; then V="$MONTH.$(( ${V##*.} + 1 ))"; else V="$MONTH.0"; fi
   echo "$V" > VERSION
 fi
 touch packages.txt

@@ -4,7 +4,7 @@
 `FROM crazymax/fail2ban` + `apk upgrade`, rebuilt every Sunday. Upstream publishes a new image only with
 a new fail2ban release, so Alpine security fixes would otherwise wait for months.
 
-Image: `ghcr.io/nenchi/fail2ban:X.Y.Z` (+ `latest`). Usage and configuration: as upstream.
+Image: `ghcr.io/nenchi/fail2ban:YYYY.M.N` (+ `latest`), e.g. `2026.12.0`: the tag tells the month of the last update. Usage and configuration: as upstream.
 
 ## Host requirements
 
@@ -31,8 +31,10 @@ What the NAS setup (traefik repo: `start-with-ignore.sh`, `f2b-api.py`, sshd jai
 
 `.github/workflows/build.yml` builds without cache, runs `tests/smoke.sh`, then compares the image's package list with `packages.txt` of the last release:
 
-- changed (Alpine fixes, or a Renovate bump of the base image merged) → patch release `vX.Y.Z+1`:
+- changed (Alpine fixes, or a Renovate bump of the base image merged) → release `YYYY.M.N` (Home Assistant style:
+  N counts the month's releases from 0, e.g. `2026.12.0`, `2026.12.1`, `2027.1.0`):
   commit `VERSION` + `packages.txt`, tag, GitHub Release listing the updated packages, push the tested image
 - unchanged → nothing
 
-Pull requests only build and test. A minor/major version: set `VERSION` by hand, the next run releases it.
+Pull requests only build and test. A version set by hand in `VERSION` is released as is by the next run.
+Before 2026.12.0 versions were semver (0.1.0, 0.1.1).
