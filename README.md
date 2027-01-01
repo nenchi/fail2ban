@@ -40,3 +40,7 @@ What the NAS setup (traefik repo: `start-with-ignore.sh`, `f2b-api.py`, sshd jai
 
 Pull requests only build and test. A version set by hand in `VERSION` is released as is by the next run.
 Before 2026.12.0 versions were semver (0.1.0, 0.1.1).
+
+## License
+
+[MIT](LICENSE) for the files in this repo. [crazymax/fail2ban](https://github.com/crazy-max/docker-fail2ban) and fail2ban itself keep their own licenses.
